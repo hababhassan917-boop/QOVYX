@@ -693,11 +693,14 @@ class Config:
             if len(self.token_seed) != 32:
                 raise SystemExit("ERROR: TOKEN_PRIVATE_KEY must be 64 hex characters (32 bytes).")
         else:
-            self.token_seed = secrets.token_bytes(32)
-            print("WARNING: TOKEN_PRIVATE_KEY not set; using an ephemeral key. "
-                  "Tokens will not verify after restart. Generate one with: "
-                  "python3 server.py --generate-key", flush=True)
-        self.token_public_key = ed25519_publickey(self.token_seed)
+            # No env key: resolve_token_key() loads (or first-time generates
+            # and stores) the seed from the database settings table after
+            # db_init(), so the same key survives every restart with no
+            # manual TOKEN_PRIVATE_KEY paste on the host.
+            self.token_seed = None
+            self.token_public_key = None
+        if self.token_seed is not None:
+            self.token_public_key = ed25519_publickey(self.token_seed)
 
 
 CONFIG = None  # set in main()
@@ -797,6 +800,10 @@ def db_init():
                 size_bytes INTEGER NOT NULL DEFAULT 0,
                 published_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             CREATE INDEX IF NOT EXISTS idx_codes_code ON codes(code);
             CREATE INDEX IF NOT EXISTS idx_devices_code_id ON devices(code_id);
             """
@@ -804,6 +811,53 @@ def db_init():
         conn.commit()
     finally:
         conn.close()
+
+
+def resolve_token_key():
+    """Set CONFIG.token_seed/token_public_key.
+
+    TOKEN_PRIVATE_KEY env (if set) wins. Otherwise the seed lives in the
+    database settings table: generated once on first start, then loaded on
+    every restart, so tokens keep verifying without anyone pasting a key
+    into the hosting dashboard. Works on Neon Postgres and SQLite alike.
+    """
+    if CONFIG.token_seed is not None:
+        print("Token signing key: from TOKEN_PRIVATE_KEY environment.", flush=True)
+        return
+    with DB_LOCK:
+        conn = db_connect()
+        try:
+            row = conn.execute(
+                "SELECT value FROM settings WHERE key = ?",
+                ("token_private_key",)).fetchone()
+            if row is None:
+                candidate = secrets.token_bytes(32).hex()
+                # ON CONFLICT DO NOTHING: if two instances race on first
+                # start, the loser's candidate is discarded and both then
+                # read the winner's stored key below.
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) "
+                    "ON CONFLICT (key) DO NOTHING",
+                    ("token_private_key", candidate))
+                conn.commit()
+                row = conn.execute(
+                    "SELECT value FROM settings WHERE key = ?",
+                    ("token_private_key",)).fetchone()
+                print("Token signing key: generated and stored in database "
+                      "settings (first start).", flush=True)
+            else:
+                print("Token signing key: loaded from database settings.",
+                      flush=True)
+        finally:
+            conn.close()
+    try:
+        seed = bytes.fromhex(str(row["value"]).strip())
+    except (ValueError, TypeError):
+        raise SystemExit("ERROR: stored token_private_key in settings is corrupt.")
+    if len(seed) != 32:
+        raise SystemExit("ERROR: stored token_private_key in settings is corrupt.")
+    CONFIG.token_seed = seed
+    CONFIG.token_public_key = ed25519_publickey(seed)
 
 
 def generate_code_string():
@@ -1825,6 +1879,7 @@ def main():
 
     CONFIG = Config()
     db_init()
+    resolve_token_key()
     server = ThreadingHTTPServer((CONFIG.host, CONFIG.port), Handler)
     print("{} | {} activation server listening on http://{}:{}".format(
         APP_NAME, BRAND, CONFIG.host, CONFIG.port), flush=True)
