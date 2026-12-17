@@ -28,5 +28,6 @@ services:
         sync: false
       - key: SESSION_SECRET
         generateValue: true
-      - key: TOKEN_PRIVATE_KEY
-        sync: false
+      # TOKEN_PRIVATE_KEY is intentionally NOT required: on first start the
+      # server generates its signing key and stores it in the database
+      # settings table, then reloads the same key on every restart.
