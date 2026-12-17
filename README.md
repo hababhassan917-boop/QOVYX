@@ -9,6 +9,6 @@ Pro plan: Rs 499/month, 1 code = 2 devices, validity 1 month.
 
 Publisher / Developer: **Subhan Bhatti**
 
-Secrets (DATABASE_URL, ADMIN_PASSWORD, TOKEN_PRIVATE_KEY) kabhi is
+Secrets (DATABASE_URL, ADMIN_PASSWORD) kabhi is
 repository mein mat rakho — ye sirf Render dashboard ke environment
 variables mein jate hain.
