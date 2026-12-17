@@ -26,7 +26,7 @@ import urllib.request
 import time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, parse_qsl, quote, unquote, urlencode, urlparse, urlunparse
 
 APP_NAME = "QOVYX"
 BRAND = "SUBHAN BHATTI"
@@ -649,6 +649,40 @@ def verify_password(password: str, stored: str) -> bool:
 # ----------------------------------------------------------------------------
 # Configuration (environment variables)
 # ----------------------------------------------------------------------------
+def sanitize_database_url(url):
+    """Clean a Postgres DATABASE_URL before connecting.
+
+    Neon connection strings include channel_binding=require, which older
+    libpq/psycopg builds reject, crashing the app at startup. Drop that one
+    parameter and keep everything else (sslmode etc.) untouched. Also catch
+    the common copy mistake of pasting a masked password (********) and fail
+    with a clear message instead of a cryptic auth error. The URL itself is
+    never logged.
+    """
+    url = (url or "").strip()
+    if not url:
+        return url
+    try:
+        parts = urlparse(url)
+    except ValueError:
+        return url
+    if parts.scheme not in ("postgres", "postgresql"):
+        return url
+    password = unquote(parts.password or "")
+    if password and set(password) == {"*"}:
+        raise SystemExit(
+            "ERROR: DATABASE_URL contains a masked password (********). "
+            "Copy the full connection string again with the real password "
+            "visible (Neon console -> Connection string -> Copy), then "
+            "update DATABASE_URL on the host and redeploy."
+        )
+    pairs = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+             if k.lower() != "channel_binding"]
+    if len(pairs) == len(parse_qsl(parts.query, keep_blank_values=True)):
+        return url
+    return urlunparse(parts._replace(query=urlencode(pairs)))
+
+
 class Config:
     def __init__(self):
         self.host = os.environ.get("HOST", "0.0.0.0")
@@ -657,7 +691,7 @@ class Config:
         # Production (Render free has no persistent disk): set DATABASE_URL to
         # a Neon Postgres connection string so codes survive restarts.
         # Empty DATABASE_URL -> local SQLite file (development/tests).
-        self.database_url = os.environ.get("DATABASE_URL", "").strip()
+        self.database_url = sanitize_database_url(os.environ.get("DATABASE_URL", ""))
         self.admin_username = os.environ.get("ADMIN_USERNAME", "admin")
         self.cookie_secure = os.environ.get("COOKIE_SECURE", "").strip() in ("1", "true", "yes")
 
