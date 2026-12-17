@@ -1,0 +1,4 @@
+# QOVYX | SUBHAN BHATTI — activation server dependencies.
+# Only needed when DATABASE_URL points at Neon Postgres (production).
+# Local SQLite mode uses the Python standard library only.
+psycopg[binary]>=3.2
