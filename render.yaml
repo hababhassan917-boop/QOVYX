@@ -1,0 +1,32 @@
+# QOVYX | SUBHAN BHATTI — Render Blueprint (free tier)
+# Activation server + Admin Panel. Codes live in Neon Postgres
+# (DATABASE_URL), because Render free has no persistent disk.
+# This file sits in the GitHub repository root; server.py and
+# requirements.txt are next to it, so no rootDir is needed.
+services:
+  - type: web
+    name: qovyx-activation
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python3 server.py
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: HOST
+        value: 0.0.0.0
+      - key: COOKIE_SECURE
+        value: "1"
+      - key: ADMIN_USERNAME
+        value: admin
+      # Secrets below are entered by hand in the Render dashboard.
+      # Never write real values into this file.
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: TOKEN_PRIVATE_KEY
+        sync: false
